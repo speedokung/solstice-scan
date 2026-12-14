@@ -131,7 +131,7 @@
     if(!opener){ msg('⚠️ เปิดหน้านี้จากปุ่ม 📷 ในระบบ Solstice เพื่อส่งผลสแกนกลับไป', true); }
     var F = Html5QrcodeSupportedFormats;
     qr = new Html5Qrcode('reader', { verbose: false,
-      formatsToSupport: [F.QR_CODE, F.CODE_128, F.CODE_39],
+      formatsToSupport: [F.QR_CODE, F.CODE_128, F.CODE_39, F.CODE_39_EXTENDED, F.EAN_13, F.UPC_A],
       experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
     var box = function(w, h){
       var m = Math.min(w, h);
