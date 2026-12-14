@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#0f172a">
+<title>Solstice Scanner</title>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,"Sukhumvit Set","Noto Sans Thai",sans-serif;background:#0f172a;color:#e2e8f0}
+  header{display:flex;align-items:center;gap:10px;padding:12px 14px;background:#111c33;border-bottom:1px solid #1e293b;position:sticky;top:0;z-index:5}
+  #title{flex:1;font-weight:800;font-size:20px}
+  #done{border:0;border-radius:12px;background:#22c55e;color:#0f172a;font-weight:800;font-size:17px;padding:12px 16px}
+  #done:active{transform:scale(.96)}
+  main{max-width:560px;margin:0 auto;padding:12px}
+  #reader{width:100%;border-radius:16px;overflow:hidden;background:#000;min-height:220px}
+  #reader video{width:100%!important;object-fit:cover}
+  #msg{text-align:center;margin:12px 0;font-size:17px;min-height:26px}
+  #msg.err{color:#fca5a5;background:#3b0d0d;border-radius:12px;padding:12px;text-align:left;line-height:1.5}
+  #list{display:flex;flex-direction:column;gap:8px}
+  .it{display:flex;gap:10px;align-items:center;background:#16213a;border-radius:12px;padding:10px 12px}
+  .it .ic{width:24px;text-align:center;font-size:18px}
+  .it .c{font-weight:700;word-break:break-all}
+  .it .s{font-size:13px;color:#94a3b8}
+  .it.ok{box-shadow:inset 0 0 0 1px #22c55e66}
+  .it.dup{box-shadow:inset 0 0 0 1px #f59e0b88}
+  .it.bad{box-shadow:inset 0 0 0 1px #ef444488}
+  #count{font-size:14px;color:#94a3b8;text-align:right;margin-bottom:6px}
+  #flash{position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity .15s}
+  #flash.on{opacity:.35}
+</style>
+</head>
+<body>
+<header>
+  <div id="title">สแกน QR</div>
+  <button id="done">✔ เสร็จ กลับหน้าเดิม</button>
+</header>
+<main>
+  <div id="reader"></div>
+  <div id="msg">กำลังเปิดกล้อง…</div>
+  <div id="count"></div>
+  <div id="list"></div>
+</main>
+<div id="flash"></div>
+<script>
+(function(){
+  var P = new URLSearchParams(location.search);
+  var MODE = P.get('mode') === 'multi' ? 'multi' : 'single';
+  var BOX = P.get('box') === 'wide' ? 'wide' : 'square';
+  var msgEl = document.getElementById('msg'), listEl = document.getElementById('list'), countEl = document.getElementById('count');
+  document.getElementById('title').textContent = P.get('t') || 'สแกน QR';
+  document.title = (P.get('t') || 'สแกน QR') + ' · Solstice';
+
+  var opener = window.opener;
+  var qr = null, last = '', lastAt = 0, sent = 0, okCount = 0, items = {};
+
+  function msg(t, isErr){ msgEl.textContent = t; msgEl.className = isErr ? 'err' : ''; }
+  var ac = null;
+  function beep(f, d){ try{ ac = ac || new (window.AudioContext || window.webkitAudioContext)();
+    var o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = f; o.connect(g); g.connect(ac.destination);
+    g.gain.setValueAtTime(0.2, ac.currentTime); g.gain.exponentialRampToValueAtTime(0.00001, ac.currentTime + d/1000);
+    o.start(); o.stop(ac.currentTime + d/1000); }catch(e){} }
+  function flash(c){ var f = document.getElementById('flash'); f.style.background = c; f.classList.add('on'); setTimeout(function(){ f.classList.remove('on'); }, 160); }
+  function vib(p){ try{ navigator.vibrate && navigator.vibrate(p); }catch(e){} }
+
+  function closeMe(){
+    try{ if(qr) qr.stop().catch(function(){}); }catch(e){}
+    window.close();
+    setTimeout(function(){ msg('ปิดแท็บนี้ไม่ได้อัตโนมัติ — กลับไปที่แท็บเดิมได้เลย'); }, 400);
+  }
+  document.getElementById('done').addEventListener('click', closeMe);
+
+  function addItem(code){
+    var el = document.createElement('div'); el.className = 'it';
+    el.innerHTML = '<div class="ic">⏳</div><div style="flex:1;min-width:0"><div class="c"></div><div class="s">กำลังบันทึก…</div></div>';
+    el.querySelector('.c').textContent = code;
+    listEl.insertBefore(el, listEl.firstChild);
+    items[code] = el;
+    while(listEl.children.length > 60) listEl.removeChild(listEl.lastChild);
+  }
+  function updCount(){ countEl.textContent = MODE === 'multi' ? ('สแกนแล้ว ' + sent + ' · สำเร็จ ' + okCount) : ''; }
+
+  // ผลตอบกลับจากหน้าระบบ (โหมดหลายชิ้น)
+  window.addEventListener('message', function(e){
+    if(e.source !== opener) return;
+    var d = e.data || {}; if(d.type !== 'solstice-result') return;
+    var el = items[d.code]; if(!el) return;
+    el.querySelector('.s').textContent = d.message || (d.ok ? 'บันทึกแล้ว' : 'ไม่สำเร็จ');
+    el.querySelector('.ic').textContent = d.ok ? (d.dup ? '⚠️' : '✅') : '❌';
+    el.className = 'it ' + (d.ok ? (d.dup ? 'dup' : 'ok') : 'bad');
+    if(d.ok && !d.dup) okCount++;
+    if(!d.ok){ beep(220, 250); vib([40,40,40]); }
+    updCount();
+  });
+
+  function onCode(text){
+    var code = String(text).trim();
+    if(!code) return;
+    var now = Date.now();
+    if(code === last && now - lastAt < 2000) return;
+    last = code; lastAt = now;
+    if(!opener || opener.closed){ msg('⚠️ หน้าระบบถูกปิดไปแล้ว — เปิดใหม่จากปุ่ม 📷 ในระบบ', true); beep(220, 250); return; }
+    try{ opener.postMessage({ type: 'solstice-scan', code: code }, '*'); }
+    catch(e){ msg('ส่งข้อมูลกลับหน้าระบบไม่ได้', true); return; }
+    beep(1200, 90); vib(35); flash('#22c55e');
+    if(MODE === 'single'){
+      msg('✅ ' + code + ' — กำลังกลับหน้าเดิม…');
+      try{ qr.pause(true); }catch(e){}
+      setTimeout(closeMe, 350);
+    } else {
+      sent++; addItem(code); msg('+ ' + code); updCount();
+    }
+  }
+
+  function camError(err){
+    var n = (err && (err.name || '')) + ' ' + String(err && (err.message || err));
+    if(/NotAllowed|Permission/i.test(n)){
+      msg('🚫 กล้องถูกบล็อก\nแตะไอคอนหน้า URL (ซ้ายของที่อยู่เว็บ) > สิทธิ์ / Permissions > กล้อง > อนุญาต แล้วรีเฟรชหน้านี้\nถ้ายังไม่ได้: ตั้งค่าแท็บเล็ต > แอป > Chrome > สิทธิ์ > กล้อง > อนุญาต', true);
+    } else if(/NotReadable|TrackStart|in use/i.test(n)){
+      msg('📷 กล้องถูกใช้งานอยู่ในแอปหรือแท็บอื่น — ปิดแอปกล้อง/แท็บสแกนอื่นแล้วรีเฟรช', true);
+    } else if(/NotFound|DevicesNotFound|Requested device not found/i.test(n)){
+      msg('ไม่พบกล้องบนอุปกรณ์นี้', true);
+    } else {
+      msg('เปิดกล้องไม่ได้: ' + n, true);
+    }
+    msgEl.style.whiteSpace = 'pre-line';
+  }
+
+  function start(){
+    if(!opener){ msg('⚠️ เปิดหน้านี้จากปุ่ม 📷 ในระบบ Solstice เพื่อส่งผลสแกนกลับไป', true); }
+    var F = Html5QrcodeSupportedFormats;
+    qr = new Html5Qrcode('reader', { verbose: false,
+      formatsToSupport: [F.QR_CODE, F.CODE_128, F.CODE_39],
+      experimentalFeatures: { useBarCodeDetectorIfSupported: true } });
+    var box = function(w, h){
+      var m = Math.min(w, h);
+      if(BOX === 'wide') return { width: Math.floor(w * 0.85), height: Math.floor(Math.min(h * 0.45, w * 0.45)) };
+      var s = Math.floor(m * 0.72); return { width: s, height: s };
+    };
+    qr.start({ facingMode: 'environment' }, { fps: 25, qrbox: box, disableFlip: true }, onCode, function(){})
+      .then(function(){ if(opener) msg(MODE === 'multi' ? 'พร้อมสแกน ✅ สแกนต่อเนื่องได้เลย' : 'พร้อมสแกน ✅'); })
+      .catch(camError);
+    updCount();
+  }
+  if(window.Html5Qrcode) start();
+  else window.addEventListener('load', function(){ if(window.Html5Qrcode) start(); else msg('โหลดตัวสแกนไม่สำเร็จ — ตรวจอินเทอร์เน็ตแล้วรีเฟรช', true); });
+})();
+</script>
+</body>
+</html>
